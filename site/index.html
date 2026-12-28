@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RoomWise | Meeting Room Reservations</title><link rel="stylesheet" href="styles.css">
+<script defer src="logic.js"></script><script defer src="app.js"></script></head>
+<body><header class="shell"><div class="brand"><span class="mark" aria-hidden="true">R</span><div><strong>RoomWise</strong><small>Meeting room reservations</small></div></div><div class="release">Release <span id="version">Loading…</span></div></header>
+<main class="shell"><section class="intro"><div><p class="eyebrow">WORKPLACE SERVICES</p><h1>Reserve a meeting room</h1><p class="muted">Find a room, choose a time slot and manage your reservations.</p></div><span class="label">Training environment</span></section>
+<section class="stats" aria-label="Reservation statistics"><div><span>Total reservations</span><strong id="total">0</strong></div><div><span>Active reservations</span><strong id="active">0</strong></div><div><span>Cancelled</span><strong id="cancelled">0</strong></div></section>
+<div class="layout"><section class="card"><h2>New reservation</h2><form id="booking-form">
+<label for="purpose">Meeting purpose</label><input id="purpose" maxlength="60" placeholder="e.g. Project review" required>
+<label for="room">Meeting room</label><select id="room" required><option value="">Choose a room</option></select>
+<label for="date">Date</label><input type="date" id="date" required>
+<label for="slot">Time slot</label><select id="slot" required><option value="">Choose a time</option></select>
+<button class="primary" type="submit">Reserve room</button><p id="message" role="status" aria-live="polite"></p></form>
+<p class="note">Reservations use browser-only storage in this demo. No real employee information is needed.</p></section>
+<section class="card"><div class="section-head"><h2>Reservations</h2><label class="filter">Status <select id="filter"><option value="all">All</option><option value="active">Active</option><option value="cancelled">Cancelled</option></select></label></div>
+<div class="table-wrap"><table><thead><tr><th>Purpose / room</th><th>Date / slot</th><th>Status</th><th>Action</th></tr></thead><tbody id="records"></tbody></table></div><p id="empty" class="empty" hidden>No reservations yet. Reserve a room to get started.</p></section></div>
+<footer>RoomWise · Synthetic training data · Static web application</footer></main></body></html>
