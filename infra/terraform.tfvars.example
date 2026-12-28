@@ -1,0 +1,19 @@
+resource_group_name = "RG-Birlasoft09"
+naming_prefix       = "sanjaipk-roomwise-bs09"
+location            = "centralindia"
+
+# VM approval and the trainer identity are still pending.
+vm_size             = "Standard_B2ats_v2"
+managed_identity_id = "PENDING_TRAINER_IDENTITY_RESOURCE_ID"
+
+admin_username       = "azureuser"
+ssh_public_key_path  = "/root/.ssh/RoomWise.pub"
+allowed_ssh_cidr     = "103.178.166.152/32"
+
+tags = {
+  project     = "roomwise"
+  environment = "capstone"
+  team        = "birlasoft09"
+  owner       = "sanjaipk"
+  managed_by  = "terraform"
+}
