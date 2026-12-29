@@ -1,0 +1,73 @@
+---
+- name: Configure and deploy RoomWise static application
+  hosts: roomwise
+  become: true
+  gather_facts: true
+
+  vars:
+    roomwise_web_root: /var/www/roomwise
+    roomwise_owner: www-data
+    roomwise_group: www-data
+
+  pre_tasks:
+    - name: Update Ubuntu package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+  tasks:
+    - name: Install required Nginx package
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+
+    - name: Create RoomWise application directory
+      ansible.builtin.file:
+        path: "{{ roomwise_web_root }}"
+        state: directory
+        owner: "{{ roomwise_owner }}"
+        group: "{{ roomwise_group }}"
+        mode: "0755"
+
+    - name: Deploy RoomWise static application files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../site/"
+        dest: "{{ roomwise_web_root }}/"
+        owner: "{{ roomwise_owner }}"
+        group: "{{ roomwise_group }}"
+        mode: "0644"
+        directory_mode: "0755"
+
+    - name: Configure RoomWise Nginx virtual host
+      ansible.builtin.template:
+        src: roomwise-nginx.conf.j2
+        dest: /etc/nginx/sites-available/roomwise
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload nginx
+
+    - name: Enable RoomWise Nginx virtual host
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/roomwise
+        dest: /etc/nginx/sites-enabled/roomwise
+        state: link
+      notify: Reload nginx
+
+    - name: Remove default Nginx virtual host
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reload nginx
+
+    - name: Enable and start Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
