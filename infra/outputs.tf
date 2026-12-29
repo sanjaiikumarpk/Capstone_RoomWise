@@ -57,3 +57,23 @@ output "managed_identity_resource_id" {
   description = "Trainer-provided managed identity resource ID, or pending marker before deployment readiness."
   value       = var.managed_identity_id
 }
+
+output "storage_account_name" {
+  description = "RoomWise release Storage Account name."
+  value       = azurerm_storage_account.release.name
+}
+
+output "storage_account_id" {
+  description = "RoomWise release Storage Account resource ID."
+  value       = azurerm_storage_account.release.id
+}
+
+output "blob_container_name" {
+  description = "Private Blob container for versioned RoomWise releases."
+  value       = azurerm_storage_container.releases.name
+}
+
+output "blob_container_url" {
+  description = "Blob endpoint URL for the private RoomWise release container."
+  value       = "${azurerm_storage_account.release.primary_blob_endpoint}${azurerm_storage_container.releases.name}"
+}

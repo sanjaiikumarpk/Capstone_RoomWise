@@ -10,7 +10,8 @@ terraform {
 }
 
 provider "azurerm" {
-  subscription_id = "44d80e79-9051-4a78-b819-ed7e1db15997"
+  subscription_id     = "44d80e79-9051-4a78-b819-ed7e1db15997"
+  storage_use_azuread = true
 
   features {}
 }
