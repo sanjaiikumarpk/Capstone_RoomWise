@@ -1,0 +1,133 @@
+name: RoomWise CI
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  push:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate-test-package:
+    name: Validate, test, and package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate required application files
+        shell: bash
+        run: |
+          set -euo pipefail
+          required_files=(
+            site/index.html
+            site/styles.css
+            site/app.js
+            site/logic.js
+            site/health.json
+            site/version.json
+            tests/logic.test.js
+          )
+
+          for file in "${required_files[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Required file missing or empty: $file" >&2
+              exit 1
+            fi
+          done
+
+      - name: Validate JSON files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          function validateJsonFiles(directory) {
+            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+              const filePath = path.join(directory, entry.name);
+              if (entry.isDirectory()) {
+                validateJsonFiles(filePath);
+              } else if (entry.isFile() && entry.name.endsWith('.json')) {
+                JSON.parse(fs.readFileSync(filePath, 'utf8'));
+                console.log(`Valid JSON: ${filePath}`);
+              }
+            }
+          }
+
+          validateJsonFiles('site');
+          NODE
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in site/app.js site/logic.js tests/logic.test.js; do
+            node --check "$file"
+          done
+
+      - name: Run unit tests
+        run: node --test tests/logic.test.js
+
+      - name: Package versioned release and checksum
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          archive_name="roomwise-${RELEASE_SHA}.zip"
+          staging_dir="${RUNNER_TEMP}/roomwise-release/site"
+
+          mkdir -p "$staging_dir"
+          cp -a site/. "$staging_dir/"
+
+          node - "$staging_dir/version.json" <<'NODE'
+          const fs = require('node:fs');
+          const versionPath = process.argv[2];
+          const version = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
+          version.commit = process.env.RELEASE_SHA;
+          fs.writeFileSync(versionPath, `${JSON.stringify(version)}\n`);
+          NODE
+
+          (
+            cd "$staging_dir"
+            zip -X -qr "$GITHUB_WORKSPACE/$archive_name" .
+          )
+
+          if unzip -Z1 "$archive_name" | grep -Eq '(^|/)(\.git|\.terraform|tests|infra|ansible|node_modules)(/|$)'; then
+            echo "Release archive contains a forbidden development path." >&2
+            exit 1
+          fi
+
+          for file in index.html styles.css app.js logic.js health.json version.json; do
+            unzip -Z1 "$archive_name" | grep -Fxq "$file" || {
+              echo "Release archive is missing $file" >&2
+              exit 1
+            }
+          done
+
+          sha256sum "$archive_name" > "${archive_name}.sha256"
+          sha256sum --check "${archive_name}.sha256"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: roomwise-release-${{ github.sha }}
+          path: |
+            roomwise-${{ github.sha }}.zip
+            roomwise-${{ github.sha }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
