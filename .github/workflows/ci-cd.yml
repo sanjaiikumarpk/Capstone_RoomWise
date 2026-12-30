@@ -124,7 +124,7 @@ jobs:
       AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
       RELEASE_STORAGE_ACCOUNT: ${{ vars.RELEASE_STORAGE_ACCOUNT }}
       RELEASE_CONTAINER: ${{ vars.RELEASE_CONTAINER }}
-      VM_IDENTITY_CLIENT_ID: ${{ vars.AZURE_VM_MANAGED_IDENTITY_CLIENT_ID }}
+      VM_IDENTITY_CLIENT_ID: ${{ vars.VM_IDENTITY_CLIENT_ID }}
       RELEASE_SHA: ${{ needs.verify-ci-artifact.outputs.release_sha }}
       DEPLOYMENT_BUILD_ID: ${{ github.run_id }}.${{ github.run_attempt }}
 
