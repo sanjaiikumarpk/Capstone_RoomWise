@@ -233,12 +233,15 @@ jobs:
         run: |
           set -euo pipefail
           script_payload="$({
+            printf '#!/bin/bash\n'
             printf 'export RELEASE_SHA=%q\n' "$RELEASE_SHA"
             printf 'export RELEASE_STORAGE_ACCOUNT=%q\n' "$RELEASE_STORAGE_ACCOUNT"
             printf 'export RELEASE_CONTAINER=%q\n' "$RELEASE_CONTAINER"
             printf 'export VM_IDENTITY_CLIENT_ID=%q\n' "$VM_IDENTITY_CLIENT_ID"
             printf 'export DEPLOYMENT_BUILD_ID=%q\n' "$DEPLOYMENT_BUILD_ID"
+            printf "bash -euo pipefail -s <<'ROOMWISE_DEPLOY_SCRIPT'\n"
             cat scripts/deploy-roomwise.sh
+            printf '\nROOMWISE_DEPLOY_SCRIPT\n'
           })"
 
           run_output=$(az vm run-command invoke \
