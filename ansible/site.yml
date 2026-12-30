@@ -195,7 +195,7 @@
         - not roomwise_existing_default_site.stat.islnk
 
     - name: Enable and start Nginx
-      ansible.builtin.systemd_service:
+      ansible.builtin.systemd:
         name: nginx
         enabled: true
         state: started
@@ -229,7 +229,7 @@
           changed_when: false
 
         - name: Reload Nginx after successful validation
-          ansible.builtin.systemd_service:
+          ansible.builtin.systemd:
             name: nginx
             state: reloaded
           when:
@@ -317,7 +317,7 @@
         - name: Reload validated restored Nginx configuration
           block:
             - name: Reload Nginx after restored configuration validation
-              ansible.builtin.systemd_service:
+              ansible.builtin.systemd:
                 name: nginx
                 state: reloaded
               register: roomwise_restored_nginx_reload
@@ -332,6 +332,6 @@
 
   handlers:
     - name: Reload nginx
-      ansible.builtin.systemd_service:
+      ansible.builtin.systemd:
         name: nginx
         state: reloaded
