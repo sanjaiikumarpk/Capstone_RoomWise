@@ -30,7 +30,8 @@
         "expr": "roomwise_deployment_info",
         "step": "60s",
         "textFormat": "Release {{release_version}} | Commit {{git_commit_sha}} | Build {{github_actions_build_id}} | Deployed {{deployment_timestamp}} | {{deployment_result}}",
-        "titleFormat": "RoomWise deployment"
+        "titleFormat": "RoomWise deployment",
+        "useValueForTime": true
       }
     ]
   },

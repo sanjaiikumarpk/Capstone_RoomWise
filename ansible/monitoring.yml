@@ -9,6 +9,7 @@
     roomwise_grafana_dashboard_dir: /var/lib/grafana/dashboards/roomwise
     roomwise_grafana_datasource_dir: /etc/grafana/provisioning/datasources
     roomwise_grafana_dashboard_provider_dir: /etc/grafana/provisioning/dashboards
+    roomwise_node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
 
   pre_tasks:
     - name: Verify supported Ubuntu release
@@ -101,11 +102,27 @@
       ansible.builtin.copy:
         dest: /etc/default/prometheus-node-exporter
         content: |
-          ARGS="--web.listen-address=127.0.0.1:9100"
+          ARGS="--web.listen-address=127.0.0.1:9100 --collector.textfile.directory={{ roomwise_node_exporter_textfile_dir }}"
         owner: root
         group: root
         mode: "0644"
       notify: Reload Node Exporter
+
+    - name: Create Node Exporter textfile collector directory
+      ansible.builtin.file:
+        path: "{{ roomwise_node_exporter_textfile_dir }}"
+        state: directory
+        owner: root
+        group: prometheus
+        mode: "0750"
+
+    - name: Deploy RoomWise deployment metric publisher
+      ansible.builtin.copy:
+        src: ../scripts/publish-roomwise-deployment-metric.sh
+        dest: /usr/local/sbin/publish-roomwise-deployment-metric
+        owner: root
+        group: root
+        mode: "0750"
 
     - name: Configure loopback-only Blackbox Exporter listener
       ansible.builtin.copy:

@@ -84,6 +84,9 @@ ansible-playbook -i ansible/inventory.ini ansible/monitoring.yml --check --diff
 
 # Validate loopback services and monitoring health
 ./scripts/validate-roomwise-monitoring.sh
+
+# Validate deployment metric serialization without publishing to a VM
+./tests/publish-roomwise-deployment-metric.test.sh
 ```
 
 The setup script does not add Azure identities, role assignments, NSG rules, or public monitoring endpoints. Monitoring services are configured for loopback access only.
