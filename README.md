@@ -26,4 +26,29 @@ existing browser storage across releases. No shared booking service, authenticat
 - tests/: Node built-in test runner tests (do not publish tests to web root)
 - README.md: local steps
 - .gitignore: avoids logs and temporary artifacts
-Use the assignment brief for V2 requirements and Azure deployment tasks. The pipeline and IaC are intentionally not included.
+Use the assignment brief for V2 requirements. Terraform infrastructure is defined in `infra/`; CI and the gated Azure deployment workflow are defined under `.github/workflows/`.
+
+## CI/CD deployment
+
+The existing `RoomWise CI` workflow validates the application and publishes the commit-specific artifact `roomwise-release-<commit-sha>`. The `RoomWise CI/CD` workflow waits for a successful CI push run on `main`, downloads that exact artifact, and requires approval through the GitHub Environment named `production` before requesting an Azure OIDC token.
+
+Configure these GitHub repository variables using the trainer-provided values:
+
+- `AZURE_CLIENT_ID`: client ID of the approved user-assigned managed identity used for GitHub OIDC authentication
+- `AZURE_TENANT_ID`
+- `AZURE_SUBSCRIPTION_ID`
+- `AZURE_RESOURCE_GROUP`: `RG-Birlasoft09`
+- `AZURE_VM_NAME`: `sanjaipk-roomwise-bs09-vm`
+- `RELEASE_STORAGE_ACCOUNT`: `sanjaipkroomwisestorage`
+- `RELEASE_CONTAINER`: `roomwise-releases`
+- `AZURE_VM_MANAGED_IDENTITY_CLIENT_ID`: the same client ID as `AZURE_CLIENT_ID` (`7676e3ec-cf42-4323-a707-c7f4726eb6ff`), used by the VM for Blob runtime access
+
+Configure the `production` environment with required reviewers before enabling deployments. Its approval job is separate from the OIDC-enabled deployment job so the existing main-ref federated subject remains in effect. The deployment workflow does not create permissions; the GitHub OIDC identity needs authorized Blob data-plane upload/read access and VM Run Command permission. Missing permissions must be resolved by the trainer; do not add credentials or role assignments through this repository.
+
+Release blobs are immutable and named `roomwise-<commit-sha>.zip` and `roomwise-<commit-sha>.zip.sha256`. The container remains private. The VM downloads through its attached user-assigned managed identity. Nginx serves `/var/www/roomwise/current`, which points to a versioned release under `/var/www/roomwise/releases/`.
+
+The Ansible playbook contains a migration that copies the existing web-root assets into an `ansible-bootstrap` release before creating `current` and changing the Nginx root. Review the live root and Nginx configuration before running that migration; it has not been run as part of CI/CD implementation.
+
+### Deployment evidence
+
+Capture the successful `RoomWise CI` run and its artifact name; the artifact ZIP listing and matching SHA-256 check; the `RoomWise CI/CD` run showing the successful CI run ID, `production` approval, and Azure login; the private Blob names/properties; and the VM deployment record in `/var/log/roomwise-deployments.log`. Verify the homepage, required static assets, `/health.json`, and `/version.json` commit from the VM or through an approved tunnel. Exercise rollback only against a controlled test release or after a separately approved production test. Do not include tokens, key material, or secret values in evidence.
