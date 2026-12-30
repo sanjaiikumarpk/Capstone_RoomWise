@@ -1,0 +1,13 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const R=require('../site/logic.js');
+const input={purpose:'Sprint planning',room:'cedar',date:'2030-05-20',slot:R.slots[0]};
+const min='2030-05-20';
+test('creates an active reservation with an immutable input list',()=>{const old=[];const next=R.reserve(old,input,'1',min);assert.equal(old.length,0);assert.equal(next[0].status,'active');assert.equal(next[0].purpose,'Sprint planning');});
+test('rejects duplicate active room/date/slot',()=>{const records=R.reserve([],input,'1',min);assert.throws(()=>R.reserve(records,input,'2',min),/already reserved/);});
+test('allows a different room in the same slot',()=>{const records=R.reserve([],input,'1',min);assert.equal(R.reserve(records,{...input,room:'oak'},'2',min).length,2);});
+test('cancels and permits rebooking without deleting history',()=>{const records=R.cancel(R.reserve([],input,'1',min),'1');const next=R.reserve(records,input,'2',min);assert.deepEqual(R.totals(next),{total:2,active:1,cancelled:1});});
+test('requires purpose, valid room and time',()=>{for(const invalid of [{purpose:' '},{room:'unknown'},{slot:'99:00'}])assert.throws(()=>R.reserve([],{...input,...invalid},'1',min));});
+test('rejects invalid calendar date and past date',()=>{for(const date of ['2030-02-30','2030-05-19'])assert.throws(()=>R.reserve([],{...input,date},'1',min),/date/);});
+test('rejects cancelling unknown and already cancelled reservations',()=>{assert.throws(()=>R.cancel([],'x'));const records=R.cancel(R.reserve([],input,'1',min),'1');assert.throws(()=>R.cancel(records,'1'));});
