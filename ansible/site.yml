@@ -6,7 +6,17 @@
 
   vars:
     roomwise_web_root: /var/www/roomwise
-    roomwise_owner: www-data
+    roomwise_releases_root: /var/www/roomwise/releases
+    roomwise_current_root: /var/www/roomwise/current
+    roomwise_bootstrap_release: /var/www/roomwise/releases/ansible-bootstrap
+    roomwise_application_files:
+      - index.html
+      - styles.css
+      - app.js
+      - logic.js
+      - health.json
+      - version.json
+    roomwise_owner: root
     roomwise_group: www-data
 
   pre_tasks:
@@ -21,22 +31,66 @@
         name: nginx
         state: present
 
-    - name: Create RoomWise application directory
+    - name: Inspect the current release link
+      ansible.builtin.stat:
+        path: "{{ roomwise_current_root }}"
+        follow: false
+      register: roomwise_current_link
+
+    - name: Refuse to replace an existing non-link current path
+      ansible.builtin.fail:
+        msg: "{{ roomwise_current_root }} exists and is not a symlink; inspect it before migration."
+      when:
+        - roomwise_current_link.stat.exists
+        - not roomwise_current_link.stat.islnk
+
+    - name: Create RoomWise release directory
       ansible.builtin.file:
-        path: "{{ roomwise_web_root }}"
+        path: "{{ roomwise_releases_root }}"
         state: directory
         owner: "{{ roomwise_owner }}"
         group: "{{ roomwise_group }}"
         mode: "0755"
 
-    - name: Deploy RoomWise static application files
+    - name: Create bootstrap release directory for migration
+      ansible.builtin.file:
+        path: "{{ roomwise_bootstrap_release }}"
+        state: directory
+        owner: "{{ roomwise_owner }}"
+        group: "{{ roomwise_group }}"
+        mode: "0755"
+      when: not roomwise_current_link.stat.exists
+
+    - name: Preserve currently served application files in bootstrap release
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../site/"
-        dest: "{{ roomwise_web_root }}/"
+        src: "{{ roomwise_web_root }}/{{ item }}"
+        dest: "{{ roomwise_bootstrap_release }}/{{ item }}"
+        remote_src: true
         owner: "{{ roomwise_owner }}"
         group: "{{ roomwise_group }}"
         mode: "0644"
-        directory_mode: "0755"
+      loop: "{{ roomwise_application_files }}"
+      when: not roomwise_current_link.stat.exists
+
+    - name: Create current symlink to preserved bootstrap release
+      ansible.builtin.file:
+        src: releases/ansible-bootstrap
+        dest: "{{ roomwise_current_root }}"
+        state: link
+        owner: "{{ roomwise_owner }}"
+        group: "{{ roomwise_group }}"
+      when: not roomwise_current_link.stat.exists
+
+    - name: Verify current symlink resolves to a release
+      ansible.builtin.stat:
+        path: "{{ roomwise_current_root }}"
+        follow: true
+      register: roomwise_current_release
+
+    - name: Stop if current symlink does not resolve
+      ansible.builtin.fail:
+        msg: "{{ roomwise_current_root }} does not resolve to an application release."
+      when: not roomwise_current_release.stat.exists
 
     - name: Configure RoomWise Nginx virtual host
       ansible.builtin.template:
@@ -59,6 +113,10 @@
         path: /etc/nginx/sites-enabled/default
         state: absent
       notify: Reload nginx
+
+    - name: Validate Nginx configuration before service reload
+      ansible.builtin.command: nginx -t
+      changed_when: false
 
     - name: Enable and start Nginx
       ansible.builtin.systemd_service:

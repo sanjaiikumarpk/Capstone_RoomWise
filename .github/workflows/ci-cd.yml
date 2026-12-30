@@ -1,0 +1,273 @@
+name: RoomWise CI/CD
+
+on:
+  workflow_run:
+    workflows:
+      - RoomWise CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: roomwise-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  verify-ci-artifact:
+    name: Verify successful main CI artifact
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      release_sha: ${{ steps.release.outputs.release_sha }}
+
+    steps:
+      - name: Check out triggering main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download artifact from successful CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: roomwise-release-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/roomwise-release
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Verify artifact name, checksum, and contents
+        id: release
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_DIR: ${{ runner.temp }}/roomwise-release
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          zip_name="roomwise-${RELEASE_SHA}.zip"
+          checksum_name="${zip_name}.sha256"
+          test -s "$RELEASE_DIR/$zip_name"
+          test -s "$RELEASE_DIR/$checksum_name"
+          (cd "$RELEASE_DIR" && sha256sum --check --strict "$checksum_name")
+
+          python3 - "$RELEASE_DIR/$zip_name" "$RELEASE_SHA" <<'PY'
+          import json
+          import pathlib
+          import sys
+          import zipfile
+
+          archive_path = pathlib.Path(sys.argv[1])
+          expected_commit = sys.argv[2]
+          required = {"index.html", "styles.css", "app.js", "logic.js", "health.json", "version.json"}
+
+          with zipfile.ZipFile(archive_path) as archive:
+              names = archive.namelist()
+              if not required.issubset(names):
+                  raise SystemExit(f"Release ZIP is missing required files: {sorted(required - set(names))}")
+              for name in names:
+                  path = pathlib.PurePosixPath(name)
+                  if path.is_absolute() or ".." in path.parts or any(part in {".git", ".terraform", "tests", "infra", "ansible", "node_modules"} for part in path.parts):
+                      raise SystemExit(f"Unexpected path in release ZIP: {name}")
+              version = json.loads(archive.read("version.json"))
+              health = json.loads(archive.read("health.json"))
+              if version.get("commit") != expected_commit:
+                  raise SystemExit("Release version commit does not match the triggering CI commit.")
+              if health != {"status": "ok", "application": "RoomWise"}:
+                  raise SystemExit("Release health metadata is invalid.")
+          PY
+
+          echo "release_sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+
+  approve-production:
+    name: Production approval gate
+    needs: verify-ci-artifact
+    if: needs.verify-ci-artifact.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    permissions: {}
+    steps:
+      - name: Confirm production environment approval
+        run: echo "The production environment approval gate passed."
+
+  deploy:
+    name: Upload and deploy RoomWise
+    needs:
+      - verify-ci-artifact
+      - approve-production
+    if: >-
+      needs.verify-ci-artifact.result == 'success' &&
+      needs.approve-production.result == 'success' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+      RELEASE_STORAGE_ACCOUNT: ${{ vars.RELEASE_STORAGE_ACCOUNT }}
+      RELEASE_CONTAINER: ${{ vars.RELEASE_CONTAINER }}
+      VM_IDENTITY_CLIENT_ID: ${{ vars.AZURE_VM_MANAGED_IDENTITY_CLIENT_ID }}
+      RELEASE_SHA: ${{ needs.verify-ci-artifact.outputs.release_sha }}
+      DEPLOYMENT_BUILD_ID: ${{ github.run_id }}.${{ github.run_attempt }}
+
+    steps:
+      - name: Check out deployment script at triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-ci-artifact.outputs.release_sha }}
+
+      - name: Download exact CI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: roomwise-release-${{ needs.verify-ci-artifact.outputs.release_sha }}
+          path: ${{ runner.temp }}/roomwise-release
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Validate configuration and release checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variable_name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_VM_NAME RELEASE_STORAGE_ACCOUNT RELEASE_CONTAINER VM_IDENTITY_CLIENT_ID; do
+            [[ -n "${!variable_name}" ]] || { echo "Missing repository variable: $variable_name" >&2; exit 1; }
+          done
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          zip_name="roomwise-${RELEASE_SHA}.zip"
+          (cd "${RUNNER_TEMP}/roomwise-release" && sha256sum --check --strict "${zip_name}.sha256")
+
+      - name: Sign in to Azure with GitHub OIDC
+        id: azure-login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure context
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(az account show --query tenantId --output tsv)" == "$AZURE_TENANT_ID" ]]
+          [[ "$(az account show --query id --output tsv)" == "$AZURE_SUBSCRIPTION_ID" ]]
+
+      - name: Upload immutable release to private Blob container
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_dir="${RUNNER_TEMP}/roomwise-release"
+          zip_name="roomwise-${RELEASE_SHA}.zip"
+          checksum_name="${zip_name}.sha256"
+          zip_exists=$(az storage blob exists \
+            --account-name "$RELEASE_STORAGE_ACCOUNT" \
+            --container-name "$RELEASE_CONTAINER" \
+            --name "$zip_name" \
+            --auth-mode login \
+            --query exists --output tsv)
+          checksum_exists=$(az storage blob exists \
+            --account-name "$RELEASE_STORAGE_ACCOUNT" \
+            --container-name "$RELEASE_CONTAINER" \
+            --name "$checksum_name" \
+            --auth-mode login \
+            --query exists --output tsv)
+
+          if [[ "$zip_exists" == true && "$checksum_exists" == true ]]; then
+            remote_dir=$(mktemp -d)
+            trap 'rm -rf "$remote_dir"' EXIT
+            for blob_name in "$zip_name" "$checksum_name"; do
+              az storage blob download \
+                --account-name "$RELEASE_STORAGE_ACCOUNT" \
+                --container-name "$RELEASE_CONTAINER" \
+                --name "$blob_name" \
+                --file "$remote_dir/$blob_name" \
+                --auth-mode login \
+                --only-show-errors >/dev/null
+            done
+            cmp --silent "$release_dir/$checksum_name" "$remote_dir/$checksum_name"
+            (cd "$remote_dir" && sha256sum --check --strict "$checksum_name")
+            echo "Matching immutable release already exists; upload skipped."
+          elif [[ "$zip_exists" == false && "$checksum_exists" == false ]]; then
+            az storage blob upload \
+              --account-name "$RELEASE_STORAGE_ACCOUNT" \
+              --container-name "$RELEASE_CONTAINER" \
+              --name "$zip_name" \
+              --file "$release_dir/$zip_name" \
+              --auth-mode login \
+              --overwrite false \
+              --only-show-errors >/dev/null
+            az storage blob upload \
+              --account-name "$RELEASE_STORAGE_ACCOUNT" \
+              --container-name "$RELEASE_CONTAINER" \
+              --name "$checksum_name" \
+              --file "$release_dir/$checksum_name" \
+              --auth-mode login \
+              --overwrite false \
+              --only-show-errors >/dev/null
+          else
+            echo "Only part of this immutable release exists in Blob Storage; refusing to overwrite." >&2
+            exit 1
+          fi
+
+          [[ "$(az storage blob exists --account-name "$RELEASE_STORAGE_ACCOUNT" --container-name "$RELEASE_CONTAINER" --name "$zip_name" --auth-mode login --query exists --output tsv)" == true ]]
+          [[ "$(az storage blob exists --account-name "$RELEASE_STORAGE_ACCOUNT" --container-name "$RELEASE_CONTAINER" --name "$checksum_name" --auth-mode login --query exists --output tsv)" == true ]]
+
+      - name: Deploy release with Azure VM Run Command
+        shell: bash
+        run: |
+          set -euo pipefail
+          script_payload="$({
+            printf 'export RELEASE_SHA=%q\n' "$RELEASE_SHA"
+            printf 'export RELEASE_STORAGE_ACCOUNT=%q\n' "$RELEASE_STORAGE_ACCOUNT"
+            printf 'export RELEASE_CONTAINER=%q\n' "$RELEASE_CONTAINER"
+            printf 'export VM_IDENTITY_CLIENT_ID=%q\n' "$VM_IDENTITY_CLIENT_ID"
+            printf 'export DEPLOYMENT_BUILD_ID=%q\n' "$DEPLOYMENT_BUILD_ID"
+            cat scripts/deploy-roomwise.sh
+          })"
+
+          run_output=$(az vm run-command invoke \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$script_payload" \
+            --output json)
+
+          RUN_COMMAND_OUTPUT="$run_output" python3 - "$RELEASE_SHA" <<'PY'
+          import json
+          import os
+          import sys
+
+          expected_commit = sys.argv[1]
+          response = json.loads(os.environ["RUN_COMMAND_OUTPUT"])
+          messages = [item.get("message", "") for item in response.get("value", [])]
+          records = [line for message in messages for line in message.splitlines() if "deployment_record " in line]
+          if response.get("status", "Succeeded").lower() != "succeeded" or not any(
+              f"commit_sha={expected_commit}" in record and "result=success" in record
+              for record in records
+          ):
+              print("VM Run Command did not confirm a successful deployment for the requested commit.", file=sys.stderr)
+              print("\n".join(messages)[-3000:], file=sys.stderr)
+              raise SystemExit(1)
+
+          print("VM Run Command confirmed deployment and health verification for the requested commit.")
+          PY
+
+      - name: Log out of Azure
+        if: always() && steps.azure-login.outcome == 'success'
+        run: az logout
