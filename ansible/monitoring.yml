@@ -1,0 +1,223 @@
+---
+- name: Configure RoomWise monitoring stack
+  hosts: roomwise
+  become: true
+  gather_facts: true
+
+  vars:
+    roomwise_prometheus_config_dir: /etc/prometheus
+    roomwise_grafana_dashboard_dir: /var/lib/grafana/dashboards/roomwise
+    roomwise_grafana_datasource_dir: /etc/grafana/provisioning/datasources
+    roomwise_grafana_dashboard_provider_dir: /etc/grafana/provisioning/dashboards
+
+  pre_tasks:
+    - name: Verify supported Ubuntu release
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_major_version | int >= 22
+        fail_msg: "RoomWise monitoring requires Ubuntu 22.04 or newer."
+
+  tasks:
+    - name: Install monitoring prerequisites
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+        state: present
+        update_cache: true
+
+    - name: Install Prometheus and export services
+      ansible.builtin.apt:
+        name:
+          - prometheus
+          - prometheus-node-exporter
+          - prometheus-blackbox-exporter
+        state: present
+
+    - name: Create Grafana apt keyring directory
+      ansible.builtin.file:
+        path: /usr/share/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Grafana repository signing key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg.key
+        dest: /tmp/grafana.gpg.key
+        mode: "0644"
+
+    - name: Install Grafana repository signing key
+      ansible.builtin.command:
+        cmd: gpg --batch --yes --dearmor --output /usr/share/keyrings/grafana.gpg /tmp/grafana.gpg.key
+      args:
+        creates: /usr/share/keyrings/grafana.gpg
+
+    - name: Configure Grafana apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+
+    - name: Install Grafana
+      ansible.builtin.apt:
+        name: grafana
+        state: present
+        update_cache: true
+
+    - name: Deploy Prometheus configuration
+      ansible.builtin.copy:
+        src: prometheus/prometheus.yml
+        dest: "{{ roomwise_prometheus_config_dir }}/prometheus.yml"
+        owner: root
+        group: prometheus
+        mode: "0644"
+      notify: Reload Prometheus
+
+    - name: Deploy Blackbox Exporter configuration
+      ansible.builtin.copy:
+        src: prometheus/blackbox.yml
+        dest: /etc/prometheus/blackbox.yml
+        owner: root
+        group: prometheus
+        mode: "0644"
+      notify: Reload Blackbox Exporter
+
+    - name: Configure loopback-only Prometheus listener
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus
+        content: |
+          ARGS="--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus --web.listen-address=127.0.0.1:9090"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Prometheus
+
+    - name: Configure loopback-only Node Exporter listener
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-node-exporter
+        content: |
+          ARGS="--web.listen-address=127.0.0.1:9100"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Node Exporter
+
+    - name: Configure loopback-only Blackbox Exporter listener
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-blackbox-exporter
+        content: |
+          ARGS="--config.file=/etc/prometheus/blackbox.yml --web.listen-address=127.0.0.1:9115"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Blackbox Exporter
+
+    - name: Configure Grafana loopback listener
+      ansible.builtin.blockinfile:
+        path: /etc/grafana/grafana.ini
+        marker: "; {mark} RoomWise loopback settings"
+        block: |
+          [server]
+          http_addr = 127.0.0.1
+          http_port = 3000
+      notify: Reload Grafana
+
+    - name: Create Grafana data-source provisioning directory
+      ansible.builtin.file:
+        path: "{{ roomwise_grafana_datasource_dir }}"
+        state: directory
+        owner: root
+        group: grafana
+        mode: "0755"
+
+    - name: Create Grafana dashboard provider directory
+      ansible.builtin.file:
+        path: "{{ roomwise_grafana_dashboard_provider_dir }}"
+        state: directory
+        owner: root
+        group: grafana
+        mode: "0755"
+
+    - name: Create Grafana dashboard directory
+      ansible.builtin.file:
+        path: "{{ roomwise_grafana_dashboard_dir }}"
+        state: directory
+        owner: grafana
+        group: grafana
+        mode: "0755"
+
+    - name: Deploy Prometheus Grafana data source
+      ansible.builtin.copy:
+        src: grafana/provisioning/datasources/prometheus.yml
+        dest: "{{ roomwise_grafana_datasource_dir }}/prometheus.yml"
+        owner: root
+        group: grafana
+        mode: "0644"
+      notify: Reload Grafana
+
+    - name: Deploy Grafana dashboard provider
+      ansible.builtin.copy:
+        src: grafana/provisioning/dashboards/dashboards.yml
+        dest: "{{ roomwise_grafana_dashboard_provider_dir }}/roomwise-dashboards.yml"
+        owner: root
+        group: grafana
+        mode: "0644"
+      notify: Reload Grafana
+
+    - name: Deploy RoomWise Grafana dashboard
+      ansible.builtin.copy:
+        src: grafana/dashboards/roomwise-sre-dashboard.json
+        dest: "{{ roomwise_grafana_dashboard_dir }}/roomwise-sre-dashboard.json"
+        owner: grafana
+        group: grafana
+        mode: "0644"
+
+    - name: Enable and start Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        enabled: true
+        state: started
+
+    - name: Enable and start Node Exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        enabled: true
+        state: started
+
+    - name: Enable and start Blackbox Exporter
+      ansible.builtin.systemd:
+        name: prometheus-blackbox-exporter
+        enabled: true
+        state: started
+
+    - name: Enable and start Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+
+    - name: Reload Node Exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        state: restarted
+
+    - name: Reload Blackbox Exporter
+      ansible.builtin.systemd:
+        name: prometheus-blackbox-exporter
+        state: restarted
+
+    - name: Reload Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        state: restarted

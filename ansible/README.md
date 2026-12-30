@@ -62,3 +62,28 @@ curl --fail --silent http://127.0.0.1/health.json
 ```
 
 The SSH private key is never stored in this repository.
+
+## Monitoring setup
+
+Run these commands only from the control workstation after trainer approval:
+
+```bash
+# Validate the existing inventory and monitoring playbook
+ansible-playbook -i ansible/inventory.ini ansible/site.yml --syntax-check
+ansible-playbook -i ansible/inventory.ini ansible/monitoring.yml --syntax-check
+
+# Preview changes without applying them
+ansible-playbook -i ansible/inventory.ini ansible/monitoring.yml --check --diff
+
+# Reproducible setup wrapper
+./scripts/setup-roomwise-monitoring.sh
+./scripts/setup-roomwise-monitoring.sh --check
+
+# Deploy the file-provisioned Grafana dashboard
+./scripts/deploy-grafana-dashboard.sh
+
+# Validate loopback services and monitoring health
+./scripts/validate-roomwise-monitoring.sh
+```
+
+The setup script does not add Azure identities, role assignments, NSG rules, or public monitoring endpoints. Monitoring services are configured for loopback access only.
