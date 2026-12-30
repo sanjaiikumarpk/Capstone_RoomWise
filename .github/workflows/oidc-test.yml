@@ -1,0 +1,66 @@
+name: Azure OIDC Authentication Test
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  authenticate:
+    name: Verify trainer-provided Azure OIDC
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Verify required repository variables are configured
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          [[ -n "$AZURE_CLIENT_ID" ]]
+          [[ -n "$AZURE_TENANT_ID" ]]
+          [[ -n "$AZURE_SUBSCRIPTION_ID" ]]
+
+      - name: Sign in to Azure with GitHub OIDC
+        id: azure-login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify authenticated tenant and subscription
+        shell: bash
+        env:
+          EXPECTED_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          actual_tenant_id=$(az account show --query tenantId --output tsv)
+          actual_subscription_id=$(az account show --query id --output tsv)
+
+          if [[ "$actual_tenant_id" != "$EXPECTED_TENANT_ID" ]]; then
+            echo "Authenticated tenant does not match AZURE_TENANT_ID." >&2
+            exit 1
+          fi
+
+          if [[ "$actual_subscription_id" != "$EXPECTED_SUBSCRIPTION_ID" ]]; then
+            echo "Authenticated subscription does not match AZURE_SUBSCRIPTION_ID." >&2
+            exit 1
+          fi
+
+          echo "Azure OIDC authentication succeeded for the configured tenant and subscription."
+
+      - name: Log out of Azure
+        if: always() && steps.azure-login.outcome == 'success'
+        shell: bash
+        run: az logout
