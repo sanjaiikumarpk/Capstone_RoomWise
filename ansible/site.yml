@@ -9,6 +9,10 @@
     roomwise_releases_root: /var/www/roomwise/releases
     roomwise_current_root: /var/www/roomwise/current
     roomwise_bootstrap_release: /var/www/roomwise/releases/ansible-bootstrap
+    roomwise_nginx_backup_dir: /var/backups/roomwise-nginx
+    roomwise_nginx_config_backup: /var/backups/roomwise-nginx/sites-available-roomwise.conf
+    roomwise_default_config_backup: /var/backups/roomwise-nginx/sites-enabled-default.conf
+    roomwise_enabled_backup: /var/backups/roomwise-nginx/sites-enabled-roomwise.conf
     roomwise_application_files:
       - index.html
       - styles.css
@@ -66,6 +70,7 @@
         src: "{{ roomwise_web_root }}/{{ item }}"
         dest: "{{ roomwise_bootstrap_release }}/{{ item }}"
         remote_src: true
+        force: false
         owner: "{{ roomwise_owner }}"
         group: "{{ roomwise_group }}"
         mode: "0644"
@@ -92,37 +97,238 @@
         msg: "{{ roomwise_current_root }} does not resolve to an application release."
       when: not roomwise_current_release.stat.exists
 
-    - name: Configure RoomWise Nginx virtual host
-      ansible.builtin.template:
-        src: roomwise-nginx.conf.j2
-        dest: /etc/nginx/sites-available/roomwise
+    - name: Inspect application files in the resolved current release
+      ansible.builtin.stat:
+        path: "{{ roomwise_current_root }}/{{ item }}"
+        follow: true
+      loop: "{{ roomwise_application_files }}"
+      register: roomwise_current_application_files
+
+    - name: Stop if a required application file is missing
+      ansible.builtin.fail:
+        msg: "Required application file is missing: {{ item.item }}"
+      loop: "{{ roomwise_current_application_files.results }}"
+      when:
+        - not item.stat.exists or (item.stat.isreg | default(false) | bool == false)
+
+    - name: Inspect existing RoomWise Nginx configuration
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-available/roomwise
+        follow: false
+      register: roomwise_existing_nginx_config
+
+    - name: Create RoomWise Nginx backup directory
+      ansible.builtin.file:
+        path: "{{ roomwise_nginx_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Remove stale RoomWise Nginx configuration backup
+      ansible.builtin.file:
+        path: "{{ roomwise_nginx_config_backup }}"
+        state: absent
+      when: not roomwise_existing_nginx_config.stat.exists
+
+    - name: Preserve existing RoomWise Nginx configuration
+      ansible.builtin.copy:
+        src: /etc/nginx/sites-available/roomwise
+        dest: "{{ roomwise_nginx_config_backup }}"
+        remote_src: true
+        force: true
         owner: root
         group: root
         mode: "0644"
-      notify: Reload nginx
+      when: roomwise_existing_nginx_config.stat.exists
 
-    - name: Enable RoomWise Nginx virtual host
-      ansible.builtin.file:
-        src: /etc/nginx/sites-available/roomwise
-        dest: /etc/nginx/sites-enabled/roomwise
-        state: link
-      notify: Reload nginx
-
-    - name: Remove default Nginx virtual host
-      ansible.builtin.file:
+    - name: Inspect existing default Nginx site
+      ansible.builtin.stat:
         path: /etc/nginx/sites-enabled/default
-        state: absent
-      notify: Reload nginx
+        follow: false
+      register: roomwise_existing_default_site
 
-    - name: Validate Nginx configuration before service reload
-      ansible.builtin.command: nginx -t
-      changed_when: false
+    - name: Remove stale default Nginx site backup
+      ansible.builtin.file:
+        path: "{{ roomwise_default_config_backup }}"
+        state: absent
+      when:
+        - not roomwise_existing_default_site.stat.exists or roomwise_existing_default_site.stat.islnk
+
+    - name: Inspect existing enabled RoomWise site
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/roomwise
+        follow: false
+      register: roomwise_existing_enabled_site
+
+    - name: Remove stale enabled RoomWise site backup
+      ansible.builtin.file:
+        path: "{{ roomwise_enabled_backup }}"
+        state: absent
+      when:
+        - not roomwise_existing_enabled_site.stat.exists or roomwise_existing_enabled_site.stat.islnk
+
+    - name: Preserve existing enabled RoomWise site file
+      ansible.builtin.copy:
+        src: /etc/nginx/sites-enabled/roomwise
+        dest: "{{ roomwise_enabled_backup }}"
+        remote_src: true
+        force: true
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - roomwise_existing_enabled_site.stat.exists
+        - not roomwise_existing_enabled_site.stat.islnk
+
+    - name: Preserve existing default Nginx site file
+      ansible.builtin.copy:
+        src: /etc/nginx/sites-enabled/default
+        dest: "{{ roomwise_default_config_backup }}"
+        remote_src: true
+        force: true
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - roomwise_existing_default_site.stat.exists
+        - not roomwise_existing_default_site.stat.islnk
 
     - name: Enable and start Nginx
       ansible.builtin.systemd_service:
         name: nginx
         enabled: true
         state: started
+
+    - name: Apply and validate new Nginx configuration
+      block:
+        - name: Configure RoomWise Nginx virtual host
+          ansible.builtin.template:
+            src: roomwise-nginx.conf.j2
+            dest: /etc/nginx/sites-available/roomwise
+            owner: root
+            group: root
+            mode: "0644"
+          register: roomwise_nginx_template_result
+
+        - name: Enable RoomWise Nginx virtual host
+          ansible.builtin.file:
+            src: /etc/nginx/sites-available/roomwise
+            dest: /etc/nginx/sites-enabled/roomwise
+            state: link
+          register: roomwise_nginx_enable_result
+
+        - name: Remove default Nginx virtual host
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+          register: roomwise_default_removal_result
+
+        - name: Validate Nginx configuration before service reload
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Reload Nginx after successful validation
+          ansible.builtin.systemd_service:
+            name: nginx
+            state: reloaded
+          when:
+            - roomwise_nginx_template_result.changed or roomwise_nginx_enable_result.changed or roomwise_default_removal_result.changed
+
+      rescue:
+        - name: Capture original Nginx migration failure
+          ansible.builtin.set_fact:
+            roomwise_original_migration_failure: "{{ ansible_failed_result.msg | default(ansible_failed_task.name | default('Unknown Nginx migration failure')) }}"
+
+        - name: Restore previous RoomWise Nginx configuration
+          ansible.builtin.copy:
+            src: "{{ roomwise_nginx_config_backup }}"
+            dest: /etc/nginx/sites-available/roomwise
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          when: roomwise_existing_nginx_config.stat.exists
+
+        - name: Remove new RoomWise Nginx configuration after failed migration
+          ansible.builtin.file:
+            path: /etc/nginx/sites-available/roomwise
+            state: absent
+          when: not roomwise_existing_nginx_config.stat.exists
+
+        - name: Restore previous default Nginx symlink
+          ansible.builtin.file:
+            src: "{{ roomwise_existing_default_site.stat.lnk_source }}"
+            dest: /etc/nginx/sites-enabled/default
+            state: link
+          when:
+            - roomwise_existing_default_site.stat.exists
+            - roomwise_existing_default_site.stat.islnk
+
+        - name: Restore previous default Nginx site file
+          ansible.builtin.copy:
+            src: "{{ roomwise_default_config_backup }}"
+            dest: /etc/nginx/sites-enabled/default
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          when:
+            - roomwise_existing_default_site.stat.exists
+            - not roomwise_existing_default_site.stat.islnk
+
+        - name: Remove default Nginx site when it was previously absent
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+          when: not roomwise_existing_default_site.stat.exists
+
+        - name: Restore previous enabled RoomWise symlink
+          ansible.builtin.file:
+            src: "{{ roomwise_existing_enabled_site.stat.lnk_source }}"
+            dest: /etc/nginx/sites-enabled/roomwise
+            state: link
+          when:
+            - roomwise_existing_enabled_site.stat.exists
+            - roomwise_existing_enabled_site.stat.islnk
+
+        - name: Restore previous enabled RoomWise site file
+          ansible.builtin.copy:
+            src: "{{ roomwise_enabled_backup }}"
+            dest: /etc/nginx/sites-enabled/roomwise
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          when:
+            - roomwise_existing_enabled_site.stat.exists
+            - not roomwise_existing_enabled_site.stat.islnk
+
+        - name: Remove enabled RoomWise site when it was previously absent
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/roomwise
+            state: absent
+          when: not roomwise_existing_enabled_site.stat.exists
+
+        - name: Validate restored Nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Reload validated restored Nginx configuration
+          block:
+            - name: Reload Nginx after restored configuration validation
+              ansible.builtin.systemd_service:
+                name: nginx
+                state: reloaded
+              register: roomwise_restored_nginx_reload
+          rescue:
+            - name: Report rollback reload failure
+              ansible.builtin.fail:
+                msg: "Rollback reload failed after the original migration failure ({{ roomwise_original_migration_failure }}): {{ ansible_failed_result.msg | default('Nginx reload failed') }}"
+
+        - name: Report failed Nginx migration
+          ansible.builtin.fail:
+            msg: "Nginx migration failed ({{ roomwise_original_migration_failure }}); the previous configuration and default-site state were restored."
 
   handlers:
     - name: Reload nginx

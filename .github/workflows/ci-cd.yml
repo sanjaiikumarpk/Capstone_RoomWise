@@ -234,11 +234,25 @@ jobs:
           set -euo pipefail
           script_payload="$({
             printf '#!/bin/bash\n'
+            printf 'set -euo pipefail\n'
             printf 'export RELEASE_SHA=%q\n' "$RELEASE_SHA"
             printf 'export RELEASE_STORAGE_ACCOUNT=%q\n' "$RELEASE_STORAGE_ACCOUNT"
             printf 'export RELEASE_CONTAINER=%q\n' "$RELEASE_CONTAINER"
             printf 'export VM_IDENTITY_CLIENT_ID=%q\n' "$VM_IDENTITY_CLIENT_ID"
             printf 'export DEPLOYMENT_BUILD_ID=%q\n' "$DEPLOYMENT_BUILD_ID"
+            printf 'remote_dir=$(mktemp -d)\n'
+            printf "trap 'rm -rf \"\$remote_dir\"' EXIT\n"
+            printf "cat > \"\$remote_dir/site.yml\" <<'ROOMWISE_SITE_YML'\n"
+            cat ansible/site.yml
+            printf '\nROOMWISE_SITE_YML\n'
+            printf "cat > \"\$remote_dir/roomwise-nginx.conf.j2\" <<'ROOMWISE_NGINX_TEMPLATE'\n"
+            cat ansible/roomwise-nginx.conf.j2
+            printf '\nROOMWISE_NGINX_TEMPLATE\n'
+            printf "if ! command -v ansible-playbook >/dev/null 2>&1; then\n"
+            printf "  apt-get update -qq\n"
+            printf "  apt-get install -y ansible\n"
+            printf "fi\n"
+            printf "ansible-playbook -i 'roomwise,' -c local \"\$remote_dir/site.yml\"\n"
             printf "bash -euo pipefail -s <<'ROOMWISE_DEPLOY_SCRIPT'\n"
             cat scripts/deploy-roomwise.sh
             printf '\nROOMWISE_DEPLOY_SCRIPT\n'
