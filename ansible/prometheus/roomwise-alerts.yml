@@ -1,0 +1,33 @@
+
+groups:
+  - name: roomwise-availability
+    rules:
+      - alert: RoomWiseWebsiteDown
+        expr: probe_success{job="blackbox"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: roomwise
+        annotations:
+          summary: "RoomWise website is unavailable"
+          description: "The HTTP probe for {{ $labels.instance }} has failed for more than one minute."
+
+      - alert: RoomWiseHighLatency
+        expr: probe_duration_seconds{job="blackbox"} > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: roomwise
+        annotations:
+          summary: "RoomWise response time is high"
+          description: "The response time for {{ $labels.instance }} has exceeded 500ms for five minutes."
+
+      - alert: RoomWiseExporterDown
+        expr: up{job="node"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          service: monitoring
+        annotations:
+          summary: "RoomWise Node Exporter is unavailable"
+          description: "Prometheus cannot scrape Node Exporter."
