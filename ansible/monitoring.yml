@@ -9,7 +9,7 @@
     roomwise_grafana_dashboard_dir: /var/lib/grafana/dashboards/roomwise
     roomwise_grafana_datasource_dir: /etc/grafana/provisioning/datasources
     roomwise_grafana_dashboard_provider_dir: /etc/grafana/provisioning/dashboards
-    roomwise_node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+    roomwise_node_exporter_textfile_dir: /var/lib/prometheus/node-exporter
 
   pre_tasks:
     - name: Verify supported Ubuntu release
