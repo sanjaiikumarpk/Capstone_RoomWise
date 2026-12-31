@@ -70,6 +70,15 @@
         state: present
         update_cache: true
 
+    - name: Deploy RoomWise Prometheus alert rules
+      ansible.builtin.copy:
+        src: prometheus/roomwise-alerts.yml
+        dest: "{{ roomwise_prometheus_config_dir }}/roomwise-alerts.yml"
+        owner: root
+        group: prometheus
+        mode: "0644"
+      notify: Reload Prometheus
+
     - name: Deploy Prometheus configuration
       ansible.builtin.copy:
         src: prometheus/prometheus.yml
@@ -78,6 +87,16 @@
         group: prometheus
         mode: "0644"
       notify: Reload Prometheus
+
+    - name: Validate RoomWise Prometheus alert rules
+      ansible.builtin.command:
+        cmd: promtool check rules /etc/prometheus/roomwise-alerts.yml
+      changed_when: false
+
+    - name: Validate Prometheus configuration
+      ansible.builtin.command:
+        cmd: promtool check config /etc/prometheus/prometheus.yml
+      changed_when: false
 
     - name: Deploy Blackbox Exporter configuration
       ansible.builtin.copy:
