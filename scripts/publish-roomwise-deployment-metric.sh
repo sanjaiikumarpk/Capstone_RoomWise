@@ -12,7 +12,7 @@ BUILD_ID=$3
 START_UTC=$4
 END_UTC=$5
 RESULT=$6
-METRIC_DIR="${ROOMWISE_METRIC_DIR:-/var/lib/node_exporter/textfile_collector}"
+METRIC_DIR="${ROOMWISE_METRIC_DIR:-/var/lib/prometheus/node-exporter}"
 
 validate_timestamp() {
   local value=$1
