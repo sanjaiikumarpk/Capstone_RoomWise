@@ -11,3 +11,17 @@ test('cancels and permits rebooking without deleting history',()=>{const records
 test('requires purpose, valid room and time',()=>{for(const invalid of [{purpose:' '},{room:'unknown'},{slot:'99:00'}])assert.throws(()=>R.reserve([],{...input,...invalid},'1',min));});
 test('rejects invalid calendar date and past date',()=>{for(const date of ['2030-02-30','2030-05-19'])assert.throws(()=>R.reserve([],{...input,date},'1',min),/date/);});
 test('rejects cancelling unknown and already cancelled reservations',()=>{assert.throws(()=>R.cancel([],'x'));const records=R.cancel(R.reserve([],input,'1',min),'1');assert.throws(()=>R.cancel(records,'1'));});
+test('V2 Cedar accepts 1 attendee',()=>assert.equal(R.reserve([], {...input,attendeeCount:1},'v2-1',min)[0].attendeeCount,1));
+test('V2 Cedar accepts 6 attendees',()=>assert.equal(R.reserve([], {...input,attendeeCount:6},'v2-6',min)[0].attendeeCount,6));
+test('V2 Cedar rejects 7 attendees',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:7},'v2-7',min),/Cedar capacity|attendee/i));
+test('V2 Maple accepts 12 attendees',()=>assert.equal(R.reserve([], {...input,room:'maple',attendeeCount:12},'v2-maple',min)[0].attendeeCount,12));
+test('V2 Oak accepts 20 attendees',()=>assert.equal(R.reserve([], {...input,room:'oak',attendeeCount:20},'v2-oak',min)[0].attendeeCount,20));
+test('V2 rejects zero attendees',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:0},'v2-zero',min),/attendee|at least/i));
+test('V2 rejects negative attendees',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:-1},'v2-negative',min),/attendee|whole/i));
+test('V2 rejects fractional attendees',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:2.5},'v2-fraction',min),/attendee|whole/i));
+test('V2 rejects missing attendee count',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:undefined},'v2-missing',min),/attendees/i));
+test('V2 rejects empty attendee count',()=>assert.throws(()=>R.reserve([], {...input,attendeeCount:''},'v2-empty',min),/attendees/i));
+test('V2 preserves existing V1 bookings',()=>{const old=[{id:'v1',purpose:'Sprint',room:'cedar',date:'2030-05-21',slot:R.slots[1],status:'active'}];const next=R.reserve(old,{...input,attendeeCount:4},'v2-next',min);assert.deepEqual(next[0],old[0]);});
+test('V2 labels old bookings without attendee count',()=>{assert.equal(R.attendeeLabel({room:'cedar'}),'Not recorded');});
+test('V2 saves attendee count for new bookings',()=>assert.equal(R.reserve([], {...input,attendeeCount:'4'},'v2-save',min)[0].attendeeCount,4));
+test('V2 preserves cancellation functionality',()=>{const records=R.reserve([], {...input,attendeeCount:4},'v2-cancel',min);const cancelled=R.cancel(records,'v2-cancel');assert.equal(cancelled[0].status,'cancelled');assert.equal(cancelled[0].attendeeCount,4);});
