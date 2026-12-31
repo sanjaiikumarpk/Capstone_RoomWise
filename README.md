@@ -1,4 +1,4 @@
-# RoomWise V1 – local run and validation
+# RoomWise V2 – local run and validation
 A static HTML, CSS and JavaScript app. No npm installation, Docker, database or backend required.
 Only use synthetic meeting purposes. Reservations are stored per browser and per URL origin.
 The local and Azure instances will not share reservations; the same deployed origin should retain its
@@ -14,7 +14,7 @@ existing browser storage across releases. No shared booking service, authenticat
 6. Stop the local server with Ctrl+C.
 
 ## Local acceptance checks
-- Confirm dashboard loads and release shows 1.0.0 / local-starter.
+- Confirm dashboard loads and release shows 2.0.0 / local-starter.
 - Book Cedar on a current/future date in the first slot. The active and total counts increase.
 - Attempt the same room/date/slot: reject duplicate. Same slot in a different room should work.
 - Cancel the first booking; filter by Cancelled; book its slot again. Refresh to verify persistence.
@@ -27,6 +27,18 @@ existing browser storage across releases. No shared booking service, authenticat
 - README.md: local steps
 - .gitignore: avoids logs and temporary artifacts
 Use the assignment brief for V2 requirements. Terraform infrastructure is defined in `infra/`; CI and the gated Azure deployment workflow are defined under `.github/workflows/`.
+
+## V2 attendee counts
+
+RoomWise 2.0.0 adds attendee counts to new reservations. The room capacities are:
+
+- Cedar: 6 attendees
+- Maple: 12 attendees
+- Oak: 20 attendees
+
+Attendee counts must be positive whole numbers and cannot exceed the selected room's capacity. Validation occurs in the application booking logic as well as in the form.
+
+The existing `roomwise-reservations-v1` localStorage key is preserved. Existing V1 bookings without an attendee count remain available and display `Not recorded`. V2 bookings save `attendeeCount` in their existing booking structure.
 
 ## CI/CD deployment
 
